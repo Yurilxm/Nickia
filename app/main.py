@@ -1,5 +1,6 @@
-"""Nickia - backend FastAPI (v0.3, limpo)."""
+"""Nickia - backend FastAPI (v0.4)."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -8,6 +9,7 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional, Annotated
 
@@ -35,6 +37,8 @@ from config import (
     DEFAULT_REF_AUDIO,
     DEFAULT_TEMPERATURE,
     MAX_CHARS_PER_SENTENCE,
+    MAX_CONCURRENT_GENERATIONS,
+    MAX_CONCURRENT_VIDEO,
     OUTPUT_DIR,
     PAUSE_BETWEEN_SENTENCES_MS,
     VOICES_DIR,
@@ -48,12 +52,6 @@ from audio.convert import wav_to_mp3
 from audio.video import compose as video_compose
 from app import jobs
 
-app = FastAPI(title="Nickia", version="0.3.0")
-
-_static_dir = WEB_DIR / "static"
-if _static_dir.exists():
-    app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
-
 _engine = ChatterboxPTBR()
 _engine_loaded = False
 _engine_lock = threading.Lock()
@@ -64,6 +62,10 @@ _SAFE_ID = re.compile(r"[a-zA-Z0-9_\-]{1,40}")
 
 _INDEX_PATH = OUTPUT_DIR / "index.json"
 _index_lock = threading.Lock()
+
+# Semáforos para rate limiting
+_gen_semaphore = threading.Semaphore(MAX_CONCURRENT_GENERATIONS)
+_video_semaphore = threading.Semaphore(MAX_CONCURRENT_VIDEO)
 
 
 def _ensure_engine_loaded():
@@ -134,11 +136,45 @@ class RenameRequest(BaseModel):
     name: StrMax60
 
 
+# ==================== lifespan ====================
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: warmup do engine em background
+    def _warmup():
+        try:
+            _ensure_engine_loaded()
+        except Exception:
+            pass
+    threading.Thread(target=_warmup, daemon=True).start()
+    yield
+    # Shutdown: nada especial por enquanto
+
+
+app = FastAPI(title="Nickia", version="0.4.0", lifespan=lifespan)
+
+_static_dir = WEB_DIR / "static"
+if _static_dir.exists():
+    app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
+
+
 # ==================== health / vozes ====================
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "engine_loaded": _engine_loaded}
+    # Health check com dependências
+    import shutil
+    from pathlib import Path
+
+    checks = {
+        "engine_loaded": _engine_loaded,
+        "ffmpeg": shutil.which("ffmpeg") is not None,
+        "disk_free_mb": round(shutil.disk_usage(OUTPUT_DIR).free / (1024 * 1024)),
+        "output_dir_writable": OUTPUT_DIR.exists() and os.access(OUTPUT_DIR, os.W_OK),
+    }
+    # Considera OK se o diretório de saída está gravável (engine carrega lazy)
+    critical_ok = checks["output_dir_writable"]
+    return {"status": "ok" if critical_ok else "degraded", "checks": checks}
 
 
 @app.get("/voices")
@@ -149,6 +185,12 @@ def list_voices():
 # ==================== gerar audio ====================
 
 def _run_job(jid: str, req: GenerateRequest):
+    # Adquire semáforo (bloqueia se já tiver MAX_CONCURRENT_GENERATIONS rodando)
+    acquired = _gen_semaphore.acquire(timeout=300)  # 5 min timeout
+    if not acquired:
+        jobs.update(jid, status="error", error="Timeout aguardando slot de geração", finished_at=time.time())
+        return
+
     try:
         jobs.update(jid, status="loading", progress=2)
         _ensure_engine_loaded()
@@ -236,6 +278,7 @@ def _run_job(jid: str, req: GenerateRequest):
                 "cfg_weight": req.cfg_weight,
                 "temperature": req.temperature,
                 "name": nome,
+                "type": "audio",
             })
             _save_index(idx)
 
@@ -262,6 +305,8 @@ def _run_job(jid: str, req: GenerateRequest):
             error=None if is_cancel else str(e),
             finished_at=time.time(),
         )
+    finally:
+        _gen_semaphore.release()
 
 
 @app.post("/generate", response_model=GenerateResponse)
@@ -315,6 +360,7 @@ def list_outputs(limit: int = 30):
             "mp3": f"/outputs/{mp3.name}",
             "size_kb": round(p.stat().st_size / 1024),
             "mtime": int(p.stat().st_mtime),
+            "type": meta.get("type", "audio"),
         })
     return {"outputs": itens}
 
@@ -323,8 +369,8 @@ def list_outputs(limit: int = 30):
 def rename_output(jid: str, req: RenameRequest):
     if not _SAFE_ID.fullmatch(jid):
         raise HTTPException(400, "ID invalido")
-    if not (OUTPUT_DIR / f"{jid}.wav").exists():
-        raise HTTPException(404, "Audio nao encontrado")
+    if not (OUTPUT_DIR / f"{jid}.wav").exists() and not (OUTPUT_DIR / f"{jid}.mp4").exists():
+        raise HTTPException(404, "Arquivo nao encontrado")
     nome = req.name.strip()
     _set_name(jid, nome)
     return {"ok": True, "id": jid, "name": nome}
@@ -335,7 +381,7 @@ def delete_output(job_id: str):
     if not _SAFE_ID.fullmatch(job_id):
         raise HTTPException(400, "ID invalido")
     removidos = []
-    for ext in (".wav", ".mp3"):
+    for ext in (".wav", ".mp3", ".mp4"):
         p = OUTPUT_DIR / f"{job_id}{ext}"
         if p.exists():
             p.unlink()
@@ -401,6 +447,12 @@ async def upload_voice(
 def _run_video_job(jid, video_path, audio_path, mode, original_volume, tmp_dir,
                    trim_start=0.0, trim_end=-1.0,
                    video_trim_start=0.0, video_trim_end=-1.0):
+    # Adquire semáforo de vídeo
+    acquired = _video_semaphore.acquire(timeout=600)  # 10 min timeout
+    if not acquired:
+        jobs.update(jid, status="error", error="Timeout aguardando slot de vídeo", finished_at=time.time())
+        return
+
     try:
         jobs.update(jid, status="preparing", progress=10)
         output_path = OUTPUT_DIR / f"{jid}.mp4"
@@ -414,6 +466,25 @@ def _run_video_job(jid, video_path, audio_path, mode, original_volume, tmp_dir,
         )
 
         size_mb = round(output_path.stat().st_size / (1024 * 1024), 1)
+
+        with _index_lock:
+            idx = _load_index()
+            if jid not in idx:
+                idx[jid] = {}
+            idx[jid].update({
+                "video_url": f"/outputs/{output_path.name}",
+                "size_mb": size_mb,
+                "mode": mode,
+                "original_volume": original_volume,
+                "trim_start": trim_start,
+                "trim_end": trim_end,
+                "video_trim_start": video_trim_start,
+                "video_trim_end": video_trim_end,
+                "name": f"video_{jid[:8]}",
+                "type": "video",
+            })
+            _save_index(idx)
+
         jobs.update(
             jid,
             status="done",
@@ -436,6 +507,7 @@ def _run_video_job(jid, video_path, audio_path, mode, original_volume, tmp_dir,
                 tmp_dir.rmdir()
         except Exception:
             pass
+        _video_semaphore.release()
 
 
 @app.post("/video/compose")
