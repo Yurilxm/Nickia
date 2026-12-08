@@ -1,6 +1,7 @@
 ﻿"""Divisao de texto em frases para caber no limite do modelo."""
 import re
 
+# Lookbehind não consome o espaço/pontuação; mantém .!? na frase
 RE_SENTENCE_END = re.compile(r'(?<=[.!?])\s+')
 RE_COMMA_BREAK = re.compile(r'(?<=,)\s+')
 
@@ -36,7 +37,9 @@ def _hard_split(texto: str, max_chars: int) -> list:
 
 
 def split_sentences(texto: str, max_chars: int = 250) -> list:
-    """Divide em frases. Cada frase vira um bloco proprio (nao re-une)."""
+    """Divide em frases. Cada frase vira um bloco proprio (nao re-une).
+    Preserva pontuação final (. ! ?) na frase.
+    """
     texto = texto.strip()
     if not texto:
         return []
@@ -47,6 +50,9 @@ def split_sentences(texto: str, max_chars: int = 250) -> list:
         p = p.strip()
         if not p:
             continue
+        # Se a última frase não termina com pontuação, adiciona ponto
+        if p and p[-1] not in '.!?':
+            p += '.'
         if len(p) > max_chars:
             out.extend(_hard_split(p, max_chars))
         else:

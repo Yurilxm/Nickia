@@ -92,7 +92,7 @@ Para fechar, feche a jánela preta (o servidor).
     |   |-- texto.txt
     |   `-- pronúnciation.json
     |-- scripts/       Instalacao, teste manual, smoke tests
-    |-- tests/         Suite pytest (44 testes)
+    |-- tests/         Suite pytest (50 testes)
     `-- config.py      Configuracoes centrais
 
 ---
@@ -106,16 +106,26 @@ jobs, API FastAPI e composição de vídeo (5 modos + trims).
 
 ---
 
+## Segurança
+
+- Validação de `voice` em `/generate` via regex (`_SAFE_ID`) impedindo path traversal
+- `/outputs/{filename}` resolve o caminho e usa `Path.relative_to()` para bloquear `../`
+- Escrita atômica do `index.json` (arquivo temporário + `os.replace`) evitando corrupção em escrita concorrente
+- Limpeza periódica de diretórios temporários órfãos (`_job_*`) em `cleanup_old()`
+
+---
+
 ## Tecnologias
 
 | Camada       | Stack                                       |
 |--------------|---------------------------------------------|
 | Motor de voz | Chatterbox Multilingual PT-BR (MIT)         |
 | Backend      | FastAPI + Uvicorn                           |
-| Inferencia   | PyTorch 2.6 (CPU)                           |
+| Inferencia   | PyTorch 2.11 (CPU)                          |
 | Audio/Video  | FFmpeg                                      |
 | Frontend     | HTML + CSS + JavaScript (ES modules, sem framework) |
 | Testes       | pytest                                      |
+| Validação    | Pydantic v2 (Annotated + StringConstraints) |
 
 ---
 

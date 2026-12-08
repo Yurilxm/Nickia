@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Annotated
 
 import numpy as np
 from unidecode import unidecode
@@ -17,7 +17,13 @@ from unidecode import unidecode
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+
+# Type aliases para Pydantic v2
+NonEmptyStr = Annotated[str, StringConstraints(min_length=1)]
+StrMax60 = Annotated[str, StringConstraints(min_length=1, max_length=60)]
+StrMax40 = Annotated[str, StringConstraints(min_length=1, max_length=40)]
+StrMax5000 = Annotated[str, StringConstraints(min_length=1, max_length=5000)]
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
@@ -78,10 +84,12 @@ def _load_index() -> dict:
 
 
 def _save_index(idx: dict):
-    _INDEX_PATH.write_text(
+    tmp = _INDEX_PATH.with_suffix(".tmp")
+    tmp.write_text(
         json.dumps(idx, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    tmp.replace(_INDEX_PATH)  # atômico no Windows também
 
 
 def _set_name(jid: str, name: str):
@@ -109,9 +117,9 @@ def _slugify(name: str) -> str:
 # ==================== modelos ====================
 
 class GenerateRequest(BaseModel):
-    text: str = Field(..., min_length=1, max_length=5000)
-    name: Optional[str] = Field(None, max_length=60)
-    voice: Optional[str] = None
+    text: StrMax5000
+    name: Optional[StrMax60] = None
+    voice: Optional[StrMax40] = None
     exaggeration: float = DEFAULT_EXAGGERATION
     cfg_weight: float = DEFAULT_CFG_WEIGHT
     temperature: float = DEFAULT_TEMPERATURE
@@ -123,7 +131,7 @@ class GenerateResponse(BaseModel):
 
 
 class RenameRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=60)
+    name: StrMax60
 
 
 # ==================== health / vozes ====================
@@ -141,34 +149,6 @@ def list_voices():
 # ==================== gerar audio ====================
 
 def _run_job(jid: str, req: GenerateRequest):
-    import threading as _th
-    stop_ticker = _th.Event()
-
-    def _ticker():
-        # Atualiza progresso estimado a cada 1s
-        while not stop_ticker.is_set():
-            j = jobs.get(jid)
-            if not j:
-                return
-            if j.get("status") not in ("generating",):
-                stop_ticker.wait(1.0)
-                continue
-
-            state = j.get("_timing") or {}
-            started = state.get("started_at")
-            est_total = state.get("est_total_s") or 0
-            base = state.get("base_progress", 8)
-            span = state.get("span_progress", 80)
-            if started and est_total > 0:
-                elapsed = time.time() - started
-                frac = min(1.0, elapsed / est_total)
-                pct = base + span * frac
-                jobs.update(jid, progress=int(pct))
-            stop_ticker.wait(1.0)
-
-    ticker = _th.Thread(target=_ticker, daemon=True)
-    ticker.start()
-
     try:
         jobs.update(jid, status="loading", progress=2)
         _ensure_engine_loaded()
@@ -190,42 +170,21 @@ def _run_job(jid: str, req: GenerateRequest):
         tmp_dir.mkdir(parents=True, exist_ok=True)
 
         wavs = []
-        t0 = time.time()
         n = len(frases)
-        chars_total = sum(len(f) for f in frases) or 1
-        chars_done = 0
 
         for i, frase in enumerate(frases):
             if _should_cancel(jid):
                 raise RuntimeError("Cancelado pela usuaria")
 
-            # estimativa de tempo: baseada nas frases ja geradas
-            if i == 0:
-                # estimativa inicial conservadora: 15 chars/s
-                cps = 15.0
-            else:
-                cps = chars_done / max(0.1, time.time() - t0)
-                if cps < 1:
-                    cps = 15.0
-
-            chars_frase = len(frase)
-            est_frase = chars_frase / max(1.0, cps)
-
-            base = 8 + int(80 * (chars_done / chars_total))
-            span = int(80 * (chars_frase / chars_total))
+            # Progresso real: 8% (prep) + 80% * (i+1)/n
+            pct = 8 + int(80 * (i + 1) / n)
 
             jobs.update(
                 jid,
                 status="generating",
                 current_sentence=frase,
                 sentences_done=i,
-                progress=base,
-                _timing={
-                    "started_at": time.time(),
-                    "est_total_s": est_frase,
-                    "base_progress": base,
-                    "span_progress": span,
-                },
+                progress=pct,
             )
 
             p = tmp_dir / f"frase_{i:03d}.wav"
@@ -237,10 +196,9 @@ def _run_job(jid: str, req: GenerateRequest):
                 exaggeration=req.exaggeration,
                 cfg_weight=req.cfg_weight,
                 temperature=req.temperature,
-                seed=getattr(req, "seed", None),
+                seed=req.seed,
             )
             wavs.append(p)
-            chars_done += chars_frase
 
         jobs.update(
             jid,
@@ -260,7 +218,6 @@ def _run_job(jid: str, req: GenerateRequest):
             p.unlink(missing_ok=True)
         tmp_dir.rmdir()
 
-        elapsed = time.time() - t0
         import soundfile as sf
         info = sf.info(str(final_wav))
         dur = info.frames / info.samplerate
@@ -294,7 +251,6 @@ def _run_job(jid: str, req: GenerateRequest):
                 "mp3_url": f"/outputs/{final_mp3.name}",
                 "sentences": frases,
                 "duration_s": round(dur, 2),
-                "elapsed_s": round(elapsed, 1),
             },
         )
         jobs.cleanup_old()
@@ -306,12 +262,12 @@ def _run_job(jid: str, req: GenerateRequest):
             error=None if is_cancel else str(e),
             finished_at=time.time(),
         )
-    finally:
-        stop_ticker.set()
 
 
 @app.post("/generate", response_model=GenerateResponse)
 def generate(req: GenerateRequest):
+    if req.voice and not _SAFE_ID.fullmatch(req.voice):
+        raise HTTPException(400, "Nome de voz invalido")
     jid = jobs.new_job()
     threading.Thread(target=_run_job, args=(jid, req), daemon=True).start()
     return GenerateResponse(job_id=jid)
@@ -391,7 +347,10 @@ def delete_output(job_id: str):
 def get_output(filename: str):
     base = OUTPUT_DIR.resolve()
     p = (OUTPUT_DIR / filename).resolve()
-    if base != p.parent:
+    # Python 3.9+: is_relative_to impede path traversal mesmo com symlinks
+    try:
+        p.relative_to(base)
+    except ValueError:
         raise HTTPException(403, "Caminho invalido")
     if not p.exists():
         raise HTTPException(404, "Arquivo nao encontrado")
@@ -545,9 +504,12 @@ def waveform(jid: str):
     n_actual = len(data) // bucket
     trimmed = data[:n_actual * bucket].reshape(n_actual, bucket)
     peaks = np.abs(trimmed).max(axis=1)
-    mx = float(peaks.max()) if peaks.size else 1.0
-    if mx > 0:
-        peaks = peaks / mx
+
+    # Normalização por percentil 99 (robusto a picos isolados)
+    if peaks.size > 0:
+        p99 = float(np.percentile(peaks, 99))
+        if p99 > 1e-6:
+            peaks = np.clip(peaks / p99, 0.0, 1.0)
 
     return {
         "samples": [round(float(x), 4) for x in peaks],

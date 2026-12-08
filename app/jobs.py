@@ -1,8 +1,12 @@
-﻿"""Nickia - estado dos jobs em memoria."""
+"""Nickia - estado dos jobs em memoria."""
+import shutil
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any, Dict, Optional
+
+from config import OUTPUT_DIR
 
 _JOBS: Dict[str, Dict[str, Any]] = {}
 _LOCK = threading.Lock()
@@ -46,3 +50,13 @@ def cleanup_old(max_age_s: int = 3600) -> None:
             j = _JOBS[jid]
             if j["finished_at"] and (now - j["finished_at"]) > max_age_s:
                 del _JOBS[jid]
+
+    # Limpeza de diretórios temporários órfãos (_job_*)
+    try:
+        for p in OUTPUT_DIR.glob("_job_*"):
+            if p.is_dir():
+                # Remove se tem mais de 1 hora
+                if now - p.stat().st_mtime > max_age_s:
+                    shutil.rmtree(p, ignore_errors=True)
+    except Exception:
+        pass

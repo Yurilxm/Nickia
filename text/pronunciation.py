@@ -19,6 +19,18 @@ DEFAULT = {
 }
 
 
+# Cache de regex compiladas
+_compiled_cache: dict[str, list[tuple[re.Pattern, str]]] = {}
+
+
+def _compile_rules(rules: dict) -> list[tuple[re.Pattern, str]]:
+    """Pr\u00e9-compila regex para todas as regras, ordenadas por chave mais longa primeiro."""
+    return [
+        (re.compile(rf"\b{re.escape(k)}\b", re.IGNORECASE), v)
+        for k, v in sorted(rules.items(), key=lambda kv: len(kv[0]), reverse=True)
+    ]
+
+
 def load_rules() -> dict:
     if DICT_PATH.exists():
         return json.loads(DICT_PATH.read_text(encoding="utf-8-sig"))
@@ -31,17 +43,16 @@ def save_rules(rules: dict) -> None:
         json.dumps(rules, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    # Invalida cache
+    _compiled_cache.clear()
 
 
 def apply(texto: str, rules: dict = None) -> str:
-    """Aplica substituicoes case-insensitive, palavra inteira."""
+    """Aplica substituicoes case-insensitive, palavra inteira (usa regex pr\u00e9-compiladas)."""
     rules = rules if rules is not None else load_rules()
-    for chave in sorted(rules.keys(), key=len, reverse=True):
-        valor = rules[chave]
-        texto = re.sub(
-            rf"\b{re.escape(chave)}\b",
-            valor,
-            texto,
-            flags=re.IGNORECASE,
-        )
+    cache_key = json.dumps(rules, sort_keys=True)
+    if cache_key not in _compiled_cache:
+        _compiled_cache[cache_key] = _compile_rules(rules)
+    for pattern, valor in _compiled_cache[cache_key]:
+        texto = pattern.sub(valor, texto)
     return texto
