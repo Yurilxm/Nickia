@@ -1,5 +1,6 @@
-"""Nickia - backend FastAPI (v0.4)."""
+"""Nickia - backend FastAPI (v0.5)."""
 import json
+import logging
 import os
 import re
 import shutil
@@ -36,6 +37,8 @@ from config import (
     DEFAULT_LANGUAGE,
     DEFAULT_REF_AUDIO,
     DEFAULT_TEMPERATURE,
+    LOG_JSON,
+    LOG_LEVEL,
     MAX_CHARS_PER_SENTENCE,
     MAX_CONCURRENT_GENERATIONS,
     MAX_CONCURRENT_VIDEO,
@@ -51,6 +54,54 @@ from audio.concat import concat_wavs
 from audio.convert import wav_to_mp3
 from audio.video import compose as video_compose
 from app import jobs
+
+# ==================== Logging estruturado ====================
+
+class JsonFormatter(logging.Formatter):
+    """Formatter JSON para logs estruturados."""
+    def format(self, record: logging.LogRecord) -> str:
+        log_obj = {
+            "timestamp": self.formatTime(record, self.datefmt),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            log_obj["exception"] = self.formatException(record.exc_info)
+        # Adiciona campos extras se existirem
+        for key, value in record.__dict__.items():
+            if key not in {"name", "msg", "args", "levelname", "levelno", "pathname",
+                          "filename", "module", "lineno", "funcName", "created",
+                          "msecs", "relativeCreated", "thread", "threadName",
+                          "processName", "process", "exc_info", "exc_text",
+                          "stack_info", "getMessage", "asctime", "message"}:
+                log_obj[key] = value
+        return json.dumps(log_obj, ensure_ascii=False)
+
+
+def setup_logging():
+    """Configura logging baseado em LOG_LEVEL e LOG_JSON do config."""
+    level = getattr(logging, LOG_LEVEL.upper(), logging.INFO)
+    handler = logging.StreamHandler(sys.stdout)
+    if LOG_JSON:
+        handler.setFormatter(JsonFormatter())
+    else:
+        handler.setFormatter(logging.Formatter(
+            "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
+            datefmt="%H:%M:%S"
+        ))
+    root = logging.getLogger()
+    root.handlers.clear()
+    root.addHandler(handler)
+    root.setLevel(level)
+    # Silencia loggers verbosos de terceiros
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+# Configura logging imediatamente
+setup_logging()
+log = logging.getLogger("nickia")
 
 _engine = ChatterboxPTBR()
 _engine_loaded = False
@@ -189,6 +240,7 @@ def _run_job(jid: str, req: GenerateRequest):
     acquired = _gen_semaphore.acquire(timeout=300)  # 5 min timeout
     if not acquired:
         jobs.update(jid, status="error", error="Timeout aguardando slot de geração", finished_at=time.time())
+        log.warning("gen_semaphore_timeout", extra={"jid": jid})
         return
 
     try:
@@ -213,6 +265,8 @@ def _run_job(jid: str, req: GenerateRequest):
 
         wavs = []
         n = len(frases)
+
+        log.info("generation_start", extra={"jid": jid, "sentences": n, "voice": req.voice})
 
         for i, frase in enumerate(frases):
             if _should_cancel(jid):
@@ -241,6 +295,8 @@ def _run_job(jid: str, req: GenerateRequest):
                 seed=req.seed,
             )
             wavs.append(p)
+
+        log.info("generation_sentences_done", extra={"jid": jid, "sentences": n})
 
         jobs.update(
             jid,
@@ -297,6 +353,7 @@ def _run_job(jid: str, req: GenerateRequest):
             },
         )
         jobs.cleanup_old()
+        log.info("generation_done", extra={"jid": jid, "duration_s": round(dur, 2), "name": nome})
     except Exception as e:
         is_cancel = "Cancelado" in str(e)
         jobs.update(
@@ -305,6 +362,10 @@ def _run_job(jid: str, req: GenerateRequest):
             error=None if is_cancel else str(e),
             finished_at=time.time(),
         )
+        if is_cancel:
+            log.info("generation_cancelled", extra={"jid": jid})
+        else:
+            log.error("generation_error", extra={"jid": jid, "error": str(e)})
     finally:
         _gen_semaphore.release()
 
@@ -451,12 +512,15 @@ def _run_video_job(jid, video_path, audio_path, mode, original_volume, tmp_dir,
     acquired = _video_semaphore.acquire(timeout=600)  # 10 min timeout
     if not acquired:
         jobs.update(jid, status="error", error="Timeout aguardando slot de vídeo", finished_at=time.time())
+        log.warning("video_semaphore_timeout", extra={"jid": jid})
         return
 
     try:
         jobs.update(jid, status="preparing", progress=10)
         output_path = OUTPUT_DIR / f"{jid}.mp4"
         jobs.update(jid, status="generating", progress=30)
+
+        log.info("video_compose_start", extra={"jid": jid, "mode": mode})
 
         video_compose(
             video_path, audio_path, output_path,
@@ -497,8 +561,10 @@ def _run_video_job(jid, video_path, audio_path, mode, original_volume, tmp_dir,
             },
         )
         jobs.cleanup_old()
+        log.info("video_compose_done", extra={"jid": jid, "size_mb": size_mb})
     except Exception as e:
         jobs.update(jid, status="error", error=str(e), finished_at=time.time())
+        log.error("video_compose_error", extra={"jid": jid, "error": str(e)})
     finally:
         try:
             if tmp_dir.exists():

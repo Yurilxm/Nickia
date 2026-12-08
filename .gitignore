@@ -7,6 +7,9 @@ __pycache__/
 venv/
 env/
 
+# Config local (NUNCA commitar .env com secrets)
+.env
+
 # Dados do Nickia (nunca versionar)
 data/output/
 data/voices/
