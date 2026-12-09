@@ -31,6 +31,30 @@ Nao precisa de GPU. O sistema roda na CPU. Ryzen 5 8600G ou superior da conta.
 
 ---
 
+## Configuração Avançada (Opcional)
+
+O sistema detecta automaticamente a memória disponível e ajusta workers, mas você pode configurar via variáveis de ambiente no `.env`:
+
+| Variável | Padrão | Descrição |
+|----------|--------|-----------|
+| `NICKIA_MAX_WORKERS` | 1 | Máximo de workers de geração concorrentes |
+| `NICKIA_MIN_WORKERS` | 1 | Mínimo de workers para fallback em caso de OOM |
+| `NICKIA_THREADS` | (auto) | Threads CPU para PyTorch (ex: 4, 8, 16) |
+
+**Exemplo para máquina com 32 GB RAM:**
+```ini
+NICKIA_MAX_WORKERS=2
+NICKIA_MIN_WORKERS=1
+NICKIA_THREADS=8
+```
+
+**Comportamento de Fallback Automático:**
+- Se um worker falhar por falta de memória (OOM), o sistema reduz workers em 1 e tenta novamente
+- Continua reduzendo até `MIN_WORKERS`
+- Isso permite rodar em máquinas com menos RAM sem travar
+
+---
+
 ## Instalacao
 
 Em um PowerShell, na pasta onde voce quer o projeto:
@@ -102,7 +126,10 @@ Para fechar, feche a jánela preta (o servidor).
     python -m pytest tests/ -v
 
 Cobrem: normalização de texto, pronúncia, split, concat, conversão MP3,
-jobs, API FastAPI e composição de vídeo (5 modos + trims).
+jobs, API FastAPI, composição de vídeo (5 modos + trims),
+**worker fallback OOM, configuração via env vars, otimizações de memória**.
+
+Total: 60+ testes (10 skipped sem FFmpeg).
 
 ---
 
@@ -112,6 +139,30 @@ jobs, API FastAPI e composição de vídeo (5 modos + trims).
 - `/outputs/{filename}` resolve o caminho e usa `Path.relative_to()` para bloquear `../`
 - Escrita atômica do `index.json` (arquivo temporário + `os.replace`) evitando corrupção em escrita concorrente
 - Limpeza periódica de diretórios temporários órfãos (`_job_*`) em `cleanup_old()`
+- **Worker Manager com fallback OOM** - detecção automática e retry com menos workers
+
+## Health Check
+
+`GET /health` retorna status detalhado incluindo workers:
+
+```json
+{
+  "status": "ok",
+  "checks": {
+    "engine_loaded": true,
+    "ffmpeg": true,
+    "disk_free_mb": 12345,
+    "output_dir_writable": true,
+    "workers": {
+      "current_workers": 1,
+      "max_workers": 2,
+      "min_workers": 1,
+      "oom_count": 0,
+      "last_oom_time": 0.0
+    }
+  }
+}
+```
 
 ---
 
