@@ -41,8 +41,12 @@ class Settings(BaseSettings):
     # --- Threads (CPU) ---
     NUM_THREADS: int = int(os.environ.get("NICKIA_THREADS", os.cpu_count() or 4))
 
-    # --- Rate limiting ---
-    MAX_CONCURRENT_GENERATIONS: int = 2
+    # --- Rate limiting / Workers ---
+    # Numero maximo de workers de geracao concorrentes.
+    # Se falhar por memoria (OOM), o sistema tenta automaticamente com menos workers.
+    MAX_CONCURRENT_GENERATIONS: int = int(os.environ.get("NICKIA_MAX_WORKERS", "1"))
+    # Numero minimo de workers para fallback (nao vai abaixo disso)
+    MIN_CONCURRENT_GENERATIONS: int = int(os.environ.get("NICKIA_MIN_WORKERS", "1"))
     MAX_CONCURRENT_VIDEO: int = 1
 
     # --- Server ---
@@ -64,6 +68,10 @@ class Settings(BaseSettings):
         # Cria diretorios apos inicializacao
         for _d in (self.DATA_DIR, self.VOICES_DIR, self.OUTPUT_DIR, self.WEB_DIR, self.MODELS_DIR):
             _d.mkdir(parents=True, exist_ok=True)
+
+        # Validacao: min <= max
+        if self.MIN_CONCURRENT_GENERATIONS > self.MAX_CONCURRENT_GENERATIONS:
+            self.MIN_CONCURRENT_GENERATIONS = self.MAX_CONCURRENT_GENERATIONS
 
 
 settings = Settings()
@@ -89,6 +97,7 @@ PAUSE_BETWEEN_SENTENCES_MS = settings.PAUSE_BETWEEN_SENTENCES_MS
 NUM_THREADS = settings.NUM_THREADS
 DEFAULT_REF_AUDIO = settings.DEFAULT_REF_AUDIO
 MAX_CONCURRENT_GENERATIONS = settings.MAX_CONCURRENT_GENERATIONS
+MIN_CONCURRENT_GENERATIONS = settings.MIN_CONCURRENT_GENERATIONS
 MAX_CONCURRENT_VIDEO = settings.MAX_CONCURRENT_VIDEO
 HOST = settings.HOST
 PORT = settings.PORT

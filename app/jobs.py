@@ -1,4 +1,5 @@
 """Nickia - estado dos jobs em memoria."""
+import multiprocessing as mp
 import shutil
 import threading
 import time
@@ -10,6 +11,10 @@ from config import OUTPUT_DIR
 
 _JOBS: Dict[str, Dict[str, Any]] = {}
 _LOCK = threading.Lock()
+
+# Armazena processos ativos para poder fazer terminate() real
+_PROCESSES: Dict[str, mp.Process] = {}
+_PROCESSES_LOCK = threading.Lock()
 
 
 def new_job(sentences_total: int = 0) -> str:
@@ -60,3 +65,21 @@ def cleanup_old(max_age_s: int = 3600) -> None:
                     shutil.rmtree(p, ignore_errors=True)
     except Exception:
         pass
+
+
+def set_process(jid: str, process: mp.Process) -> None:
+    """Registra o processo associado a um job."""
+    with _PROCESSES_LOCK:
+        _PROCESSES[jid] = process
+
+
+def get_process(jid: str) -> Optional[mp.Process]:
+    """Obtém o processo associado a um job."""
+    with _PROCESSES_LOCK:
+        return _PROCESSES.get(jid)
+
+
+def pop_process(jid: str) -> Optional[mp.Process]:
+    """Remove e retorna o processo associado a um job."""
+    with _PROCESSES_LOCK:
+        return _PROCESSES.pop(jid, None)
