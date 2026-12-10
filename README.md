@@ -7,6 +7,8 @@ Feito para uso direto, sem depender de terminal: a pessoa digita o texto,
 gera o áudio com a própria voz, edita junto do vídeo e baixa o resultado.
 Tudo pelo navegador.
 
+**Novidades v0.3+:** PWA instalável (funciona offline), múltiplas vozes por narração, atalhos de teclado.
+
 ---
 
 ## O que faz
@@ -79,6 +81,16 @@ Duplo clique no atalho **Nickia** do Desktop. O navegador abre sozinho em `http:
 
 Para fechar, feche a jánela preta (o servidor).
 
+### PWA — Instalação e uso offline
+
+A partir da v0.3, o Nickia é um **Progressive Web App**:
+
+- **Instalável**: no Chrome/Edge, clique no ícone de instalação na barra de endereço ou no menu → "Instalar Nickia"
+- **Offline**: abre sem internet depois da primeira carga (cache via Service Worker)
+- **Atalhos no app instalado**: "Gerar Narração" e "Editar Vídeo" direto do menu do app
+
+O Service Worker faz **Cache First** para CSS/JS/ícones e **Network First** para APIs e HTML, garantindo que a interface abra instantaneamente mesmo offline.
+
 ### Fluxo recomendado
 
 **1. Cadastrar a voz (uma vez so)**
@@ -92,6 +104,9 @@ Para fechar, feche a jánela preta (o servidor).
 - Aba **Gerar áudio** -> digitar o texto -> escolher a voz -> **Gerar narração**
 - Ao terminar, o áudio aparece com player, download e opcao **Gerar outra versao**
 
+**Múltiplas vozes (avançado)**: expanda "Múltiplas vozes" e adicione segmentos com vozes diferentes.
+Ex.: locutor (voz padrão) + cliente (outra voz). Deixe a voz em "(voz padrão)" para usar a voz principal selecionada acima.
+
 **3. Editar o vídeo**
 
 - Aba **Editar vídeo** -> escolher o vídeo da lojá -> escolher a narração
@@ -99,6 +114,16 @@ Para fechar, feche a jánela preta (o servidor).
 - Escolher **como encaixar** (áudio normal / repetir / ajustar vídeo ao áudio)
 - Ajustar volume do som original do vídeo (0% = mudo)
 - **Gerar vídeo** -> baixar
+
+---
+
+### Atalhos de teclado
+
+| Atalho | Ação |
+|--------|------|
+| `Espaço` | Play/Pause no áudio do histórico ou resultado (fora de inputs) |
+| `Delete` | Apaga item do histórico focado/hover |
+| `Ctrl+Enter` | Gera narração (se estiver na aba Áudio com texto preenchido) |
 
 ---
 
@@ -110,13 +135,16 @@ Para fechar, feche a jánela preta (o servidor).
     |-- text/          Normalizacao, split de frases, pronúncia
     |-- áudio/         Concatenacao, conversão MP3, composição de vídeo
     |-- web/           Interface (HTML + CSS + JS puro)
+    |   |-- manifest.json          PWA manifest
+    |   |-- sw.js                  Service Worker (offline)
+    |   `-- static/icons/          Ícones PWA (72–512px)
     |-- data/
     |   |-- voices/    Audios de referencia (NAO versionado)
     |   |-- output/    Audios/vídeos gerados (NAO versionado)
     |   |-- texto.txt
     |   `-- pronúnciation.json
     |-- scripts/       Instalacao, teste manual, smoke tests
-    |-- tests/         Suite pytest (50 testes)
+    |-- tests/         Suite pytest (60+ testes)
     `-- config.py      Configuracoes centrais
 
 ---
@@ -129,7 +157,7 @@ Cobrem: normalização de texto, pronúncia, split, concat, conversão MP3,
 jobs, API FastAPI, composição de vídeo (5 modos + trims),
 **worker fallback OOM, configuração via env vars, otimizações de memória**.
 
-Total: 60+ testes (10 skipped sem FFmpeg).
+Total: **69 testes** (59 passed, 10 skipped sem FFmpeg).
 
 ---
 

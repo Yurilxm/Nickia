@@ -10,6 +10,13 @@ export function init() {
   $("#btnAudio").addEventListener("click", () => onGenerate());
   $("#btnCancelAudio").addEventListener("click", onCancel);
 
+  // Múltiplas vozes: botão para adicionar segmento
+  $("#addSegmentBtn").addEventListener("click", addSegmentRow);
+  $("#segmentsContainer").addEventListener("click", (e) => {
+    const btn = e.target.closest(".remove-segment");
+    if (btn) removeSegmentRow(btn);
+  });
+
   // Delegação: botão "Gerar outra versão" no resultado
   $("#resultAudio").addEventListener("click", (e) => {
     const t = e.target.closest("button[data-action='regen']");
@@ -19,9 +26,43 @@ export function init() {
   });
 }
 
+function addSegmentRow() {
+  const container = $("#segmentsContainer");
+  const voices = Array.from($("#voice").options).map(o => o.value).filter(v => v);
+  const voicesHtml = voices.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(v.replace(/\.wav$/, ""))}</option>`).join("");
+
+  const div = document.createElement("div");
+  div.className = "segment-row";
+  div.innerHTML = `
+    <textarea class="segment-text" placeholder="Texto para este segmento..." rows="2"></textarea>
+    <select class="segment-voice">
+      <option value="">(voz padrão)</option>
+      ${voicesHtml}
+    </select>
+    <button type="button" class="iconbtn danger remove-segment" title="Remover segmento"><i class="ri-delete-bin-line"></i></button>
+  `;
+  container.appendChild(div);
+}
+
+function removeSegmentRow(btn) {
+  const row = btn.closest(".segment-row");
+  if (row) row.remove();
+}
+
+function collectSegments() {
+  const rows = $("#segmentsContainer").querySelectorAll(".segment-row");
+  const segments = [];
+  for (const row of rows) {
+    const text = row.querySelector(".segment-text").value.trim();
+    const voice = row.querySelector(".segment-voice").value || null;
+    if (text) segments.push({ text, voice });
+  }
+  return segments.length ? segments : null;
+}
+
 async function onGenerate(override = null) {
   const text = override?.text ?? $("#text").value.trim();
-  if (!text) {
+  if (!text && !override?.segments) {
     modalAlert("Falta o texto", "Escreva o que você quer que a Nickia fale antes de gerar.");
     return;
   }
@@ -34,10 +75,13 @@ async function onGenerate(override = null) {
   $("#btnAudio").disabled = true;
   $("#btnCancelAudio").style.display = "block";
 
+  // Se há segments, usa API nova; senão usa API legada
+  const segments = override?.segments ?? collectSegments();
   const body = {
     text,
     name: override?.name ?? ($("#audioName").value.trim() || null),
     voice: override?.voice ?? ($("#voice").value || null),
+    segments: segments,
     exaggeration: override?.exaggeration ?? parseFloat($("#exaggeration").value),
     cfg_weight: override?.cfg_weight ?? parseFloat($("#cfg_weight").value),
     temperature: override?.temperature ?? parseFloat($("#temperature").value),
@@ -86,7 +130,7 @@ function renderResult(res) {
   el.innerHTML = `
     <div class="meta">
       <span><i class="ri-time-line"></i> <b>${res.duration_s}s</b> de áudio</span>
-      <span><i class="ri-flashlight-line"></i> gerado em <b>${res.elapsed_s}s</b></span>
+      <span><i class="ri-flashlight-line"></i> gerado em <b>${res.elapsed_s || 0}s</b></span>
       <span><i class="ri-file-list-3-line"></i> <b>${res.sentences.length}</b> frase(s)</span>
     </div>
     <audio controls autoplay src="${res.mp3_url}?t=${Date.now()}"></audio>

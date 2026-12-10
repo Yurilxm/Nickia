@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nickia — Sua voz, sua loja</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#a78bfa">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/remixicon@4.5.0/fonts/remixicon.css">
 <link rel="stylesheet" href="/static/css/style.css">
 </head>
@@ -45,6 +47,16 @@
           <div><label>Ritmo</label><input type="number" id="cfg_weight" value="0.5" min="0.2" max="1" step="0.05"></div>
           <div><label>Variação</label><input type="number" id="temperature" value="0.8" min="0.1" max="1.5" step="0.05"></div>
         </div>
+      </details>
+
+      <details style="margin-top:12px">
+        <summary><i class="ri-user-voice-line"></i> Múltiplas vozes (avançado)</summary>
+        <p class="hint" style="margin-top:8px">
+          Adicione segmentos com vozes diferentes. Ex.: locutor (voz padrão) + cliente (outra voz).
+          Deixe a voz em "(voz padrão)" para usar a voz selecionada acima.
+        </p>
+        <div id="segmentsContainer" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
+        <button id="addSegmentBtn" class="ghost" type="button"><i class="ri-add-line"></i> Adicionar segmento</button>
       </details>
 
       <button id="btnAudio" class="primary-lg"><i class="ri-sparkling-2-line"></i> Gerar narração</button>
@@ -195,8 +207,18 @@
 
 </main>
 
-<footer>Feito com carinho para <b>sua loja</b> · Nickia v0.3</footer>
+<footer>Feito com carinho para <b>sua loja</b> · Nickia v0.4</footer>
 
 <script type="module" src="/static/js/main.js"></script>
+<script>
+  // Registra Service Worker para PWA
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js')
+        .then(reg => console.log('[SW] Registrado:', reg.scope))
+        .catch(err => console.warn('[SW] Falha no registro:', err));
+    });
+  }
+</script>
 </body>
 </html>

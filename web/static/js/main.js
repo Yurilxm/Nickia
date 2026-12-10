@@ -3,6 +3,7 @@ import * as audio from "./audio.js";
 import * as video from "./video.js";
 import * as history from "./history.js";
 import * as pronunciation from "./pronunciation.js";
+import { registerShortcuts } from "./ui.js";
 
 function initTabs() {
   const tabs = document.querySelectorAll(".tab");
@@ -28,4 +29,30 @@ document.addEventListener("DOMContentLoaded", () => {
   safe("history", history.init);
   safe("pronunciation", pronunciation.init);
   safe("loadVoices", history.loadVoices);
+
+  // Registra atalhos globais
+  registerShortcuts({
+    "Space": () => {
+      // Play/pause no primeiro áudio do histórico se não estiver em input
+      const audioEl = document.querySelector("#history audio, #resultAudio audio");
+      if (audioEl && !document.activeElement.closest("input, textarea")) {
+        if (audioEl.paused) audioEl.play(); else audioEl.pause();
+      }
+    },
+    "Delete": () => {
+      // Apaga item selecionado do histórico (foco no botão delete)
+      const focused = document.querySelector(".history-item:focus-within, .history-item:hover");
+      if (focused) {
+        const btn = focused.querySelector(".danger");
+        if (btn) btn.click();
+      }
+    },
+    "Ctrl+Enter": () => {
+      // Gera narração se estiver na aba de áudio e tiver texto
+      const textEl = document.getElementById("text");
+      if (textEl && textEl.value.trim() && document.getElementById("panel-audio").classList.contains("active")) {
+        document.getElementById("btnAudio").click();
+      }
+    },
+  });
 });

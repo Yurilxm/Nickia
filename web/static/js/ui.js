@@ -42,3 +42,31 @@ export function setProgress(group, pct, stage, sent) {
   if (stageEl) stageEl.textContent = stage || "";
   if (sentEl && sent !== undefined) sentEl.textContent = sent || "";
 }
+
+// ==================== Keyboard Shortcuts ====================
+
+/** Registra atalhos globais.
+ *  @param {Object} handlers - { "Space": fn, "Delete": fn, "Ctrl+Enter": fn }
+ *  Retorna função de cleanup para remover listeners.
+ */
+export function registerShortcuts(handlers) {
+  const keydownHandler = (e) => {
+    // Ignora se está digitando em input/textarea
+    const tag = e.target.tagName.toLowerCase();
+    const isInput = tag === "input" || tag === "textarea" || e.target.isContentEditable;
+    if (isInput && e.key !== "Escape") return;
+
+    let combo = "";
+    if (e.ctrlKey) combo += "Ctrl+";
+    if (e.shiftKey) combo += "Shift+";
+    if (e.altKey) combo += "Alt+";
+    combo += e.key === " " ? "Space" : e.key;
+
+    if (handlers[combo]) {
+      e.preventDefault();
+      handlers[combo](e);
+    }
+  };
+  window.addEventListener("keydown", keydownHandler);
+  return () => window.removeEventListener("keydown", keydownHandler);
+}
