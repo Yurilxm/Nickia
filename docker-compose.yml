@@ -1,0 +1,29 @@
+services:
+  nikia-api:
+    build: .
+    container_name: nikia-api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./app:/app/app:ro
+      - ./config.py:/app/config.py:ro
+      - ./engine:/app/engine:ro
+      - ./models:/app/models:ro
+      - ./audio:/app/audio
+      - ./data:/app/data
+      - ./logs:/app/logs
+    environment:
+      - PYTHONUNBUFFERED=1
+    env_file:
+      - .env
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  nikia-data:
+  nikia-logs:

@@ -1,0 +1,53 @@
+# Python
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.coverage
+*.egg-info
+dist
+build
+
+# Virtual environments
+venv/
+.env/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Git
+.git/
+.gitignore
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Data
+*.db
+*.sqlite3
+data/
+
+# Audio/Output (large files)
+audio/
+output/
+*.wav
+*.mp3
+
+# Docker
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# Large files
+dump.txt
